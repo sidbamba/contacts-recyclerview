@@ -1,66 +1,79 @@
 package com.example.service_workmanager
 
 import android.Manifest
-import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
-import com.example.service_workmanager.service.CounterService
-import com.example.service_workmanager.service.formatTime
-import com.example.service_workmanager.ui.theme.Service_WorkmanagerTheme
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.work.WorkInfo
+import com.example.service_workmanager.databinding.ActivityMainBinding
+import com.example.service_workmanager.ui.theme.ContactAdapter
+import com.example.service_workmanager.viewModel.ContactsState
+import com.example.service_workmanager.viewModel.ContactsViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private lateinit var binding: ActivityMainBinding
+
+    val viewModel: ContactsViewModel by viewModels()
+
+    val adapter = ContactAdapter()
+
+    val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted -> if (granted) viewModel.getContacts() else null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 200)
+        setContentView(binding.root)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        binding.recyclerView.adapter = adapter
+        binding.recyclerView.layoutManager = LinearLayoutManager(this)
+
+        observeState()
+
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.READ_CONTACTS,
+        ) == PackageManager.PERMISSION_GRANTED
+
+        when {
+            hasPermission -> viewModel.getContacts()
+            savedInstanceState == null -> permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
 
-        setContent {
-            Service_WorkmanagerTheme {
+    }
 
-                val secondLeft by CounterService.secondsLeft.collectAsState()
-                val context = LocalContext.current
-
-                Column(modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (secondLeft > 0) {
-                        Text(formatTime(secondLeft), fontSize = 64.sp)
-                        Button(onClick = { CounterService.stop(context) }) {
-                            Text("Stop", fontSize = 32.sp)
-                        }
-                    } else {
-                        Text("Pick a duration", fontSize = 32.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(10,30,60).forEach { second ->
-                                Button(onClick = { CounterService.start(context, second)}) {
-                                    Text("${second}s")
-                                }
-
-                            }
-                        }
-                    }
-                }
+    private fun observeState() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(
+                Lifecycle.State.STARTED
+            ) {
+                viewModel.state.collect { render(it) }
             }
         }
+    }
+
+    fun render(state: com.example.service_workmanager.viewModel.ContactsState) {
+        binding.progressBar.isVisible = state is ContactsState.Loading
+
+        if (state is ContactsState.Loaded) adapter.submitList(state.contacts)
+
+        val message = when {
+            state is ContactsState.Loaded && state.contacts.isEmpty() -> "No Contacts"
+            else -> ""
+        }
+
+        binding.tvMessage.text = message
+        binding.tvMessage.isVisible = true
     }
 }
